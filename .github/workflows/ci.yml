@@ -6,29 +6,14 @@ on:
   pull_request:
     branches: ["main", "master"]
 
+permissions:
+  contents: read
+
 jobs:
   tests:
     runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tasks_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tasks_db"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
-
     env:
       PYTHONPATH: .
-      DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/tasks_db
-      SECRET_KEY: ci_test_secret_key
 
     steps:
       - name: Checkout code
@@ -45,8 +30,43 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Alembic migrations
-        run: alembic upgrade head
+      - name: Start disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          export TEST_DB_PASSWORD="$(openssl rand -hex 32)"
+          key="$(openssl rand -hex 32)"
+          for value in "$POSTGRES_PASSWORD" "$TEST_DB_PASSWORD" "$key"; do
+            test -n "$value"
+            echo "::add-mask::$value"
+          done
+          url="postgresql+psycopg2://test_runner:$TEST_DB_PASSWORD@127.0.0.1:5433/tasks_test_db"
+          {
+            echo "SECRET_KEY=$key"
+            echo "TEST_DATABASE_URL=$url"
+            echo "DATABASE_URL=$url"
+          } >> "$GITHUB_ENV"
+
+          docker run -d --rm --name tasks-ci-db \
+            -e POSTGRES_DB=tasks_test_db -e POSTGRES_PASSWORD -e TEST_DB_PASSWORD \
+            -p 127.0.0.1:5433:5432 --tmpfs /var/lib/postgresql/data \
+            -v "$GITHUB_WORKSPACE/docker/init-test-db.sql:/docker-entrypoint-initdb.d/01-test-role.sql:ro" \
+            postgres:16
+          for attempt in {1..30}; do
+            if docker exec tasks-ci-db pg_isready -h 127.0.0.1 -U test_runner -d tasks_test_db; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Migrate the validated test database
+        run: python tests/migrate_test_db.py
 
       - name: Run tests with coverage
         run: pytest --cov=app --cov-report=term-missing --cov-fail-under=85
+
+      - name: Remove disposable PostgreSQL
+        if: always()
+        run: docker stop tasks-ci-db || true
