@@ -15,10 +15,14 @@ def build_test_engine() -> Engine:
         else validate_test_database_url
     )
     url = validate(os.getenv("TEST_DATABASE_URL"), os.getenv("DATABASE_URL"))
+    check_routing_environment()
+    return create_engine(url)
+
+
+def check_routing_environment() -> None:
     # libpq can route connections through settings outside the URL.
     if os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE"):
         raise ValueError("Unsupported PostgreSQL routing environment.")
-    return create_engine(url)
 
 
 def verify_test_connection(connection: Connection) -> None:
