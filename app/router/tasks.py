@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.session import get_db
+from app.db.deps import get_db
 from app.models.task import Task
 from app.models.user import User
 from app.router.deps_auth import get_current_user

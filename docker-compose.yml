@@ -10,6 +10,31 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  test_db:
+    image: postgres:16
+    profiles: ["test"]
+    environment:
+      POSTGRES_DB: tasks_test_db
+      POSTGRES_PASSWORD: ${TEST_DB_ADMIN_PASSWORD:-}
+      TEST_DB_PASSWORD: ${TEST_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:5433:5432"
+    networks:
+      - testing
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/01-test-role.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$TEST_DB_PASSWORD" psql -h 127.0.0.1 -U test_runner
+          -d tasks_test_db -c 'SELECT 1' >/dev/null
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: .
     env_file:
@@ -22,6 +47,9 @@ services:
       - db
     volumes:
       - .:/app
+
+networks:
+  testing:
 
 volumes:
   pgdata:
